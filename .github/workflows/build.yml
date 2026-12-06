@@ -1,4 +1,4 @@
-name: Build SKRL APK (from 4324-1.zip)
+name: Build SKRL APK (4324-1.zip + White-Screen Fix)
 
 on:
   workflow_dispatch:
@@ -28,6 +28,21 @@ jobs:
             unzip -oq 4324-1.zip
           fi
           chmod +x gradlew
+
+      - name: Fix 1.5s White-Screen (PREWARM_BROWSER_WEBVIEWS = false)
+        run: |
+          python3 - << 'PYFIX'
+          ma = 'app/src/main/java/com/example/MainActivity.kt'
+          with open(ma, 'r', encoding='utf-8') as f:
+              s = f.read()
+          old = 'private const val PREWARM_BROWSER_WEBVIEWS = true'
+          new = 'private const val PREWARM_BROWSER_WEBVIEWS = false'
+          assert old in s, 'PREWARM_BROWSER_WEBVIEWS not found'
+          s = s.replace(old, new, 1)
+          with open(ma, 'w', encoding='utf-8') as f:
+              f.write(s)
+          print('PREWARM_DISABLED_OK')
+          PYFIX
 
       - name: Install Android SDK, NDK 29.0.13113456 & CMake 3.31.6
         run: |
