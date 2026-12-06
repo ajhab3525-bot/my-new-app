@@ -1,0 +1,92 @@
+name: Build SKRL APK (from 4324-1.zip)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Extract 4324-1.zip if present
+        run: |
+          if [ -f "4324-1.zip" ]; then
+            unzip -oq 4324-1.zip
+          fi
+          chmod +x gradlew
+
+      - name: Install Android SDK, NDK 29.0.13113456 & CMake 3.31.6
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses || true
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --install \
+            "platforms;android-36.1" \
+            "build-tools;36.0.0" \
+            "platform-tools" \
+            "ndk;29.0.13113456" \
+            "cmake;3.31.6" || true
+          if [ ! -x "$SDK_ROOT/cmake/3.31.6/bin/cmake" ]; then
+            echo "Installing CMake 3.31.6 directly into Android SDK..."
+            mkdir -p "$SDK_ROOT/cmake/3.31.6"
+            curl -fsSL "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz" | tar -xz --strip-components=1 -C "$SDK_ROOT/cmake/3.31.6"
+            printf "Pkg.Desc=CMake 3.31.6\nPkg.Revision=3.31.6\n" > "$SDK_ROOT/cmake/3.31.6/source.properties"
+          fi
+          test -x "$SDK_ROOT/cmake/3.31.6/bin/cmake"
+          if ! grep -q "Pkg.Desc" "$SDK_ROOT/platform-tools/source.properties"; then
+            echo "Pkg.Desc=Android SDK Platform-Tools" >> "$SDK_ROOT/platform-tools/source.properties"
+          fi
+
+      - name: Verify Android toolchain & Build Debug APK
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          ./gradlew --version
+          sed -i 's/29.0.13113456-beta1/29.0.13113456/g' "$SDK_ROOT/ndk/29.0.13113456/source.properties"
+          sed -i 's/Pkg.Revision = /Pkg.Revision=/g' "$SDK_ROOT/ndk/29.0.13113456/source.properties"
+          sed -i 's/Pkg.Revision = /Pkg.Revision=/g' "$SDK_ROOT/cmake/3.31.6/source.properties" || true
+          bash validation/android_environment_doctor.sh
+          sed -i 's/Pkg.Revision=/Pkg.Revision = /g' "$SDK_ROOT/ndk/29.0.13113456/source.properties"
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug
+
+      - name: Upload SKRL Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SKRL-Debug-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build Sideload APK (Fast Play-Store-Speed)
+        id: sideload
+        continue-on-error: true
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          ./gradlew --no-daemon --stacktrace :app:assembleSideload
+
+      - name: Upload SKRL Sideload APK
+        if: steps.sideload.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: SKRL-Sideload-APK
+          path: app/build/outputs/apk/sideload/app-sideload.apk
+          if-no-files-found: ignore
+          retention-days: 30
